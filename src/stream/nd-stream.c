@@ -348,6 +348,9 @@ sink_notify_state_cb (NdStream *self, GParamSpec *pspec, NdSink *sink)
   g_debug ("NdStream: State changed to %s",
            g_enum_to_string (ND_TYPE_SINK_STATE, state));
 
+  if (g_getenv ("SCREEN_CAST_SHELL"))
+    g_print ("SCREEN_CAST_STATE %s\n", g_enum_to_string (ND_TYPE_SINK_STATE, state));
+
   switch (state)
     {
     case ND_SINK_STATE_ENSURE_FIREWALL:
@@ -372,6 +375,7 @@ sink_notify_state_cb (NdStream *self, GParamSpec *pspec, NdSink *sink)
 
     case ND_SINK_STATE_ERROR:
       g_warning ("NdStream: Sink error");
+      G_GNUC_FALLTHROUGH;
 
     case ND_SINK_STATE_DISCONNECTED:
       g_debug ("NdStream: Sink disconnected");
@@ -467,12 +471,17 @@ nd_pulseaudio_init_async_cb (GObject      *source_object,
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
         g_warning ("NdStream: Error initializing pulse audio sink: %s", error->message);
 
-      g_object_unref (source_object);
       return;
     }
 
   self = ND_STREAM (user_data);
   self->pulse = ND_PULSEAUDIO (source_object);
+  if (g_getenv ("SCREEN_CAST_SHELL"))
+    {
+      g_autofree gchar *uuid = NULL;
+      g_object_get (self->pulse, "uuid", &uuid, NULL);
+      g_print ("SCREEN_CAST_AUDIO gnome_network_displays_%.8s\n", uuid);
+    }
 }
 
 static void
@@ -553,7 +562,9 @@ on_signal (NdStream *self, GSource *source, const char *signal_name)
 {
   g_debug ("NdStream: Received %s signal. Exiting...", signal_name);
 
-  nd_sink_stop_stream (self->sink);
+  if (self->sink)
+    nd_sink_stop_stream (self->sink);
+  g_application_quit (G_APPLICATION (self));
 
   return G_SOURCE_REMOVE;
 }

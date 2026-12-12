@@ -23,20 +23,21 @@
 #include "nd-sink.h"
 #include "nd-uri-helpers.h"
 
-gint
+static void
 on_open (GApplication *self,
          GFile       **files,
          gint          n_files,
          const gchar  *hint,
          gpointer      user_data)
 {
-  NdSink *sink = NULL;
-  gchar *uri;
+  g_autoptr(NdSink) sink = NULL;
+  g_autofree gchar *uri = NULL;
 
   if (n_files != 1)
     {
       g_warning ("NdStream: Unexpected amount of command line arguments");
-      return 1;
+      g_application_quit (self);
+      return;
     }
 
   uri = g_file_get_uri (files[0]);
@@ -44,7 +45,8 @@ on_open (GApplication *self,
   if (!uri)
     {
       g_warning ("NdStream: Unable to get URI from command line argument");
-      return 1;
+      g_application_quit (self);
+      return;
     }
 
   sink = nd_uri_helpers_uri_to_sink (uri);
@@ -52,14 +54,14 @@ on_open (GApplication *self,
   if (!sink)
     {
       g_warning ("NdStream: Got NULL sink from command line argument");
-      return 1;
+      g_application_quit (self);
+      return;
     }
 
   g_object_set (self,
                 "sink", sink,
                 NULL);
 
-  return 0;
 }
 
 int

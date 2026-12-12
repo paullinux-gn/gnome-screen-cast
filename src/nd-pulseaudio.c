@@ -220,33 +220,39 @@ on_pa_nd_sink_got_info (pa_context         *c,
 static void
 nd_pulseaudio_unload_module_cb (pa_context *c, int success, void *userdata)
 {
+  NdPulseaudio *self = ND_PULSEAUDIO (userdata);
+
   if (success)
-    g_info ("NdPulseaudio: Module unloaded");
+    self->null_module_idx = PA_INVALID_INDEX;
   else
     g_warning ("NdPulseaudio: Error unloading module");
+
+  pa_threaded_mainloop_signal (self->mainloop, 0);
 }
 
 void
 nd_pulseaudio_unload (NdPulseaudio *self)
 {
-  g_debug ("NdPulseaudio: Unloading module");
+  pa_operation *operation = NULL;
 
-  if (!PA_CONTEXT_IS_GOOD (pa_context_get_state (self->context)))
-    return;
-  while (pa_context_get_state (self->context) != PA_CONTEXT_READY)
-    pa_threaded_mainloop_wait (self->mainloop);
-  pa_operation *operation = pa_context_unload_module (self->context,
-                                                      self->null_module_idx,
-                                                      nd_pulseaudio_unload_module_cb,
-                                                      NULL);
-  if (!operation)
+  pa_threaded_mainloop_lock (self->mainloop);
+  if (self->null_module_idx != PA_INVALID_INDEX &&
+      pa_context_get_state (self->context) == PA_CONTEXT_READY)
     {
-      g_warning ("NdPulseaudio: Error unloading module operation");
-      return;
+      operation = pa_context_unload_module (self->context,
+                                            self->null_module_idx,
+                                            nd_pulseaudio_unload_module_cb,
+                                            self);
+      if (operation)
+        {
+          while (pa_operation_get_state (operation) == PA_OPERATION_RUNNING &&
+                 pa_context_get_state (self->context) == PA_CONTEXT_READY)
+            pa_threaded_mainloop_wait (self->mainloop);
+          pa_operation_cancel (operation);
+          pa_operation_unref (operation);
+        }
     }
-  while (pa_operation_get_state (operation) == PA_OPERATION_RUNNING)
-    pa_threaded_mainloop_wait (self->mainloop);
-  pa_operation_unref (operation);
+  pa_threaded_mainloop_unlock (self->mainloop);
 }
 
 static void
@@ -279,6 +285,7 @@ nd_pulseaudio_state_cb (pa_context *context,
 
     case PA_CONTEXT_FAILED:
     case PA_CONTEXT_TERMINATED:
+      pa_threaded_mainloop_signal (self->mainloop, 0);
       if (!self->init_task)
         return;
 
@@ -328,6 +335,7 @@ nd_pulseaudio_async_initable_init_async (GAsyncInitable     *initable,
                                  nd_pulseaudio_state_cb,
                                  self);
 
+  pa_threaded_mainloop_lock (self->mainloop);
   res = pa_context_connect (self->context, NULL, (pa_context_flags_t) PA_CONTEXT_NOFLAGS, NULL);
   if (res < 0)
     {
@@ -341,10 +349,8 @@ nd_pulseaudio_async_initable_init_async (GAsyncInitable     *initable,
                                    pa_strerror (pa_context_errno (self->context)));
         }
       g_clear_object (&self->init_task);
-      return;
     }
-
-  /* Wait for us to be connected. */
+  pa_threaded_mainloop_unlock (self->mainloop);
 }
 
 static gboolean
@@ -379,6 +385,7 @@ nd_pulseaudio_finalize (GObject *object)
       g_clear_object (&self->init_task);
     }
 
+  pa_threaded_mainloop_stop (self->mainloop);
   if (self->operation)
     pa_operation_cancel (self->operation);
   g_clear_pointer (&self->operation, pa_operation_unref);
@@ -386,7 +393,6 @@ nd_pulseaudio_finalize (GObject *object)
     pa_context_disconnect (self->context);
   g_clear_pointer (&self->context, pa_context_unref);
   self->mainloop_api = NULL;
-  pa_threaded_mainloop_stop (self->mainloop);
   g_clear_pointer (&self->mainloop, pa_threaded_mainloop_free);
   g_clear_pointer (&self->name, g_free);
   g_clear_pointer (&self->uuid, g_free);

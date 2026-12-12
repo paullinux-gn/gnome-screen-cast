@@ -747,55 +747,58 @@ nd_wfd_p2p_sink_new (NMClient *client, NMDevice *device, NMWifiP2PPeer * peer)
 NdWFDP2PSink *
 nd_wfd_p2p_sink_from_uri (gchar *uri)
 {
-  GHashTable *params = nd_uri_helpers_parse_uri (uri);
-  GError *error = NULL;
+  g_autoptr(GHashTable) params = nd_uri_helpers_parse_uri (uri);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(NMClient) client = NULL;
+  const gchar *device_path;
+  const gchar *peer_path;
+  NMDevice *device = NULL;
+  NMWifiP2PPeer *peer = NULL;
 
-  /* protocol */
-  const gchar *protocol_in_uri_str = g_hash_table_lookup (params, "protocol");
+  if (!params)
+    return NULL;
 
-  NdSinkProtocol protocol_in_uri = g_ascii_strtoll (protocol_in_uri_str, NULL, 10);
+  device_path = g_hash_table_lookup (params, "device");
+  peer_path = g_hash_table_lookup (params, "peer");
+  if (!device_path || !peer_path)
+    return NULL;
 
-  if (protocol != protocol_in_uri)
-    {
-      g_warning ("NdWFDP2PSink: Attempted to create sink whose protocol (%s) doesn't match the URI (%s)",
-                 g_enum_to_string (ND_TYPE_SINK_PROTOCOL, protocol),
-                 g_enum_to_string (ND_TYPE_SINK_PROTOCOL, protocol_in_uri));
-      return NULL;
-    }
-
-  /* client */
-  NMClient *client = nm_client_new (NULL, &error);
+  client = nm_client_new (NULL, &error);
   if (!client)
     {
       g_warning ("NdWFDP2PSink: Failed to instantiate NetworkManager client: %s", error->message);
       return NULL;
     }
 
-  /* device */
-  const gchar *device_path = g_hash_table_lookup (params, "device");
-  if (!device_path)
+  if (g_str_equal (device_path, "null"))
     {
-      g_warning ("NdWFDP2PSink: Failed to find device path in the URI %s", uri);
-      return NULL;
+      /* Older Shell code supplied the hardware path instead of the D-Bus path.
+       * The selected peer's D-Bus object identifies its Wi-Fi Direct device. */
+      const GPtrArray *devices = nm_client_get_devices (client);
+      for (guint i = 0; i < devices->len; i++)
+        {
+          NMDevice *candidate = g_ptr_array_index (devices, i);
+          if (!NM_IS_DEVICE_WIFI_P2P (candidate))
+            continue;
+
+          peer = nm_device_wifi_p2p_get_peer_by_path (NM_DEVICE_WIFI_P2P (candidate), peer_path);
+          if (peer)
+            {
+              device = candidate;
+              break;
+            }
+        }
     }
-  NMDevice *device = nm_client_get_device_by_path (client, device_path);
-  if (!device)
+  else
     {
-      g_warning ("NdWFDP2PSink: Failed to find device with path %s", device_path);
-      return NULL;
+      device = nm_client_get_device_by_path (client, device_path);
+      if (NM_IS_DEVICE_WIFI_P2P (device))
+        peer = nm_device_wifi_p2p_get_peer_by_path (NM_DEVICE_WIFI_P2P (device), peer_path);
     }
 
-  /* peer */
-  const gchar *peer_path = g_hash_table_lookup (params, "peer");
-  if (!peer_path)
-    {
-      g_warning ("NdWFDP2PSink: Failed to find peer path in the URI %s", uri);
-      return NULL;
-    }
-  NMWifiP2PPeer *peer = nm_device_wifi_p2p_get_peer_by_path ((NMDeviceWifiP2P *) device, peer_path);
   if (!peer)
     {
-      g_warning ("NdWFDP2PSink: Failed to find peer with path %s", peer_path);
+      g_warning ("NdWFDP2PSink: Selected Wi-Fi Direct peer is unavailable: %s", peer_path);
       return NULL;
     }
 

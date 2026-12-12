@@ -1,0 +1,7 @@
+{
+  "uuid": "screen-cast@paullinux-gn.github.com",
+  "name": "Screen Cast",
+  "description": "Cast directly to a Miracast display from GNOME Quick Settings.",
+  "shell-version": ["51"],
+  "version": 1
+}

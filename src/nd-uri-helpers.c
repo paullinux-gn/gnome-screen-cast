@@ -145,13 +145,18 @@ nd_uri_helpers_uri_to_sink (gchar *uri)
 
   params = nd_uri_helpers_parse_uri (uri);
 
+  if (!params)
+    return NULL;
+
   protocol_in_uri_str = g_strdup (g_hash_table_lookup (params, "protocol"));
+  if (!protocol_in_uri_str)
+    return NULL;
   protocol_in_uri = g_ascii_strtoll (protocol_in_uri_str, NULL, 10);
 
   switch (protocol_in_uri)
     {
     case ND_SINK_PROTOCOL_META:
-      g_assert_not_reached ();
+      return NULL;
 
     case ND_SINK_PROTOCOL_DUMMY_WFD_P2P:
       sink = ND_SINK (nd_dummy_wfd_sink_from_uri (uri));
@@ -175,7 +180,10 @@ nd_uri_helpers_uri_to_sink (gchar *uri)
     }
 
   if (!sink)
-    g_warning ("Failed to recreate sink from URI %s", uri);
+    {
+      g_warning ("Failed to recreate sink from URI %s", uri);
+      return NULL;
+    }
 
   g_object_get (sink, "display-name", &display_name, NULL);
   g_debug ("Sink \"%s\" recreated successfully", display_name);
